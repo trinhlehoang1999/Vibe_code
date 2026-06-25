@@ -14,7 +14,6 @@ COLOR_BG = "#1a1a2e"
 COLOR_PANEL = "#16213e"
 COLOR_ACCENT = "#0f3460"
 
-# (màu sáng, màu glow viền, màu nền glow)
 LED_COLORS = [
     ("#FF3B3B", "#FF0000", "#3d0000"),  # LED 1 - Đỏ
     ("#FFD700", "#FFA500", "#3d2e00"),  # LED 2 - Vàng
@@ -24,6 +23,12 @@ LED_COLORS = [
 SPEED_MIN = 50
 SPEED_MAX = 2000
 SPEED_DEFAULT = 1000
+
+MODES = [
+    (1, "Lên / Xuống"),
+    (2, "Nhấp nháy"),
+    (3, "Rượt đuổi"),
+]
 
 
 class LedMonitorApp:
@@ -35,6 +40,7 @@ class LedMonitorApp:
 
         self.serial_conn = None
         self.running = False
+        self.current_mode = tk.IntVar(value=1)
 
         self._build_ui()
         self._refresh_ports()
@@ -122,11 +128,36 @@ class LedMonitorApp:
         )
         self.connect_btn.pack(side="left")
 
+        # --- Mode selection ---
+        mode_outer = tk.Frame(self.root, bg=COLOR_BG, pady=4)
+        mode_outer.pack(padx=30, fill="x")
+
+        tk.Label(mode_outer, text="Chế độ:", font=("Consolas", 10),
+                 fg="#ccc", bg=COLOR_BG).pack(side="left", padx=(0, 10))
+
+        self.mode_buttons = {}
+        mode_btn_frame = tk.Frame(mode_outer, bg=COLOR_BG)
+        mode_btn_frame.pack(side="left")
+
+        for mode_id, mode_label in MODES:
+            btn = tk.Button(
+                mode_btn_frame, text=mode_label,
+                font=("Consolas", 10),
+                fg="#aaa", bg=COLOR_ACCENT,
+                activeforeground="white", activebackground="#1a5fa0",
+                bd=0, cursor="hand2", padx=14, pady=5,
+                command=lambda m=mode_id: self._set_mode(m)
+            )
+            btn.pack(side="left", padx=4)
+            self.mode_buttons[mode_id] = btn
+
+        self._update_mode_buttons(1)
+
         # --- Speed control ---
         speed_frame = tk.Frame(self.root, bg=COLOR_PANEL, pady=14, padx=30)
         speed_frame.pack(padx=30, fill="x")
 
-        tk.Label(speed_frame, text="Tốc độ chạy:", font=("Consolas", 10),
+        tk.Label(speed_frame, text="Tốc độ:", font=("Consolas", 10),
                  fg="#ccc", bg=COLOR_PANEL).pack(side="left")
 
         self.speed_var = tk.IntVar(value=SPEED_DEFAULT)
@@ -138,7 +169,7 @@ class LedMonitorApp:
             speed_frame, from_=SPEED_MIN, to=SPEED_MAX,
             orient="horizontal", variable=self.speed_var,
             bg=COLOR_PANEL, fg="#ccc", troughcolor=COLOR_ACCENT,
-            highlightthickness=0, sliderlength=18, length=200,
+            highlightthickness=0, sliderlength=18, length=180,
             showvalue=False, command=self._on_speed_change
         )
         self.speed_slider.pack(side="left")
@@ -170,6 +201,25 @@ class LedMonitorApp:
 
         scrollbar = tk.Scrollbar(log_frame, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=scrollbar.set)
+
+    def _update_mode_buttons(self, active_mode):
+        for mode_id, btn in self.mode_buttons.items():
+            if mode_id == active_mode:
+                btn.config(fg="white", bg="#1a6fb5")
+            else:
+                btn.config(fg="#aaa", bg=COLOR_ACCENT)
+
+    def _set_mode(self, mode_id):
+        self.current_mode.set(mode_id)
+        self._update_mode_buttons(mode_id)
+        self._set_led(-1)
+        self.active_led_var.set("")
+        if self.running and self.serial_conn and self.serial_conn.is_open:
+            try:
+                self.serial_conn.write(f"M:{mode_id}\n".encode())
+                self._log(f"Đổi chế độ → {MODES[mode_id - 1][1]}")
+            except Exception:
+                pass
 
     def _on_speed_change(self, val):
         ms = int(float(val))
@@ -205,9 +255,11 @@ class LedMonitorApp:
             self.status_var.set(f"Đã kết nối: {port} @ {BAUD_RATE}")
             self.status_label.config(fg="#2ecc71")
             self._log(f"Kết nối thành công: {port}")
-            # Gửi tốc độ hiện tại ngay khi kết nối
+            # Gửi tốc độ và chế độ hiện tại
             ms = self.speed_var.get()
+            mode_id = self.current_mode.get()
             self.serial_conn.write(f"S:{ms}\n".encode())
+            self.serial_conn.write(f"M:{mode_id}\n".encode())
             thread = threading.Thread(target=self._read_serial, daemon=True)
             thread.start()
         except serial.SerialException as e:
@@ -230,22 +282,40 @@ class LedMonitorApp:
         while self.running:
             try:
                 line = self.serial_conn.readline().decode("utf-8").strip()
-                if line.isdigit():
+                if not line:
+                    continue
+                if line.startswith("A:"):
+                    state = line[2:] == "1"
+                    self.root.after(0, self._update_blink, state)
+                elif line.isdigit():
                     idx = int(line)
                     if 0 <= idx < NUM_LEDS:
-                        self.root.after(0, self._update_led, idx, line)
+                        self.root.after(0, self._update_led, idx)
             except Exception:
                 if self.running:
                     self.root.after(0, self._disconnect)
                 break
 
-    def _update_led(self, idx, raw):
+    def _update_led(self, idx):
         self._set_led(idx)
         color_on = LED_COLORS[idx][0]
         label_text = LED_LABELS[idx].replace("\n", " ")
         self.active_led_var.set(f"Đang sáng: {label_text}")
         self.active_led_label.config(fg=color_on)
-        self._log(f"UART → {raw}  ({label_text})")
+
+    def _update_blink(self, all_on):
+        if all_on:
+            for i, canvas in enumerate(self.canvases):
+                color_on, color_glow, color_glow_bg = LED_COLORS[i]
+                canvas.itemconfig(f"led_{i}", fill=color_on, outline=color_glow)
+                canvas.itemconfig(f"glow_{i}", fill=color_glow_bg, outline=color_glow)
+                self.led_label_widgets[i].config(fg=color_on)
+            self.active_led_var.set("Tất cả sáng")
+            self.active_led_label.config(fg="#ffffff")
+        else:
+            self._set_led(-1)
+            self.active_led_var.set("Tất cả tắt")
+            self.active_led_label.config(fg="#555")
 
     def _set_led(self, active_idx):
         for i, canvas in enumerate(self.canvases):
