@@ -14,12 +14,16 @@ COLOR_BG = "#1a1a2e"
 COLOR_PANEL = "#16213e"
 COLOR_ACCENT = "#0f3460"
 
-# Màu riêng cho từng LED: (màu sáng, màu glow viền, màu nền glow)
+# (màu sáng, màu glow viền, màu nền glow)
 LED_COLORS = [
     ("#FF3B3B", "#FF0000", "#3d0000"),  # LED 1 - Đỏ
     ("#FFD700", "#FFA500", "#3d2e00"),  # LED 2 - Vàng
     ("#00FF22", "#028518", "#002506"),  # LED 3 - Xanh
 ]
+
+SPEED_MIN = 50
+SPEED_MAX = 2000
+SPEED_DEFAULT = 1000
 
 
 class LedMonitorApp:
@@ -31,21 +35,18 @@ class LedMonitorApp:
 
         self.serial_conn = None
         self.running = False
-        self.current_led = tk.IntVar(value=-1)
 
         self._build_ui()
         self._refresh_ports()
 
     def _build_ui(self):
-        # Title
-        title = tk.Label(
+        tk.Label(
             self.root, text="LED RUNNING MONITOR",
             font=("Consolas", 16, "bold"),
             fg="#e0e0e0", bg=COLOR_BG
-        )
-        title.pack(pady=(20, 10))
+        ).pack(pady=(20, 10))
 
-        # LED display frame
+        # --- LED display ---
         led_frame = tk.Frame(self.root, bg=COLOR_PANEL, pady=30, padx=40)
         led_frame.pack(padx=30, pady=10, fill="x")
 
@@ -59,24 +60,20 @@ class LedMonitorApp:
             canvas = tk.Canvas(col_frame, width=90, height=90,
                                bg=COLOR_PANEL, highlightthickness=0)
             canvas.pack()
-
-            # Outer glow ring
             canvas.create_oval(5, 5, 85, 85, fill=COLOR_OFF,
-                                outline="#444", width=2, tags=f"glow_{i}")
-            # Inner circle
+                               outline="#444", width=2, tags=f"glow_{i}")
             canvas.create_oval(15, 15, 75, 75, fill=COLOR_OFF,
-                                outline="#555", width=1, tags=f"led_{i}")
+                               outline="#555", width=1, tags=f"led_{i}")
 
             label = tk.Label(col_frame, text=LED_LABELS[i],
                              font=("Consolas", 10),
-                             fg="#888888", bg=COLOR_PANEL,
-                             justify="center")
+                             fg="#888888", bg=COLOR_PANEL, justify="center")
             label.pack(pady=(8, 0))
 
             self.canvases.append(canvas)
             self.led_label_widgets.append(label)
 
-        # Status bar
+        # --- Status bar ---
         status_frame = tk.Frame(self.root, bg=COLOR_ACCENT, pady=6)
         status_frame.pack(fill="x", padx=30)
 
@@ -86,18 +83,18 @@ class LedMonitorApp:
         self.status_var = tk.StringVar(value="Chưa kết nối")
         self.status_label = tk.Label(
             status_frame, textvariable=self.status_var,
-            font=("Consolas", 9, "bold"),
-            fg="#ff6b6b", bg=COLOR_ACCENT
+            font=("Consolas", 9, "bold"), fg="#ff6b6b", bg=COLOR_ACCENT
         )
         self.status_label.pack(side="left")
 
         self.active_led_var = tk.StringVar(value="")
-        tk.Label(
+        self.active_led_label = tk.Label(
             status_frame, textvariable=self.active_led_var,
-            font=("Consolas", 9), fg="#FFD700", bg=COLOR_ACCENT
-        ).pack(side="right", padx=10)
+            font=("Consolas", 9, "bold"), fg="#ffffff", bg=COLOR_ACCENT
+        )
+        self.active_led_label.pack(side="right", padx=10)
 
-        # Connection panel
+        # --- Connection panel ---
         conn_frame = tk.Frame(self.root, bg=COLOR_BG, pady=12)
         conn_frame.pack(padx=30, fill="x")
 
@@ -111,12 +108,11 @@ class LedMonitorApp:
         )
         self.port_combo.pack(side="left", padx=(6, 10))
 
-        self.refresh_btn = tk.Button(
+        tk.Button(
             conn_frame, text="⟳", font=("Consolas", 12),
             fg="#ccc", bg=COLOR_ACCENT, activebackground="#1a4a80",
             bd=0, cursor="hand2", command=self._refresh_ports, padx=6
-        )
-        self.refresh_btn.pack(side="left", padx=(0, 10))
+        ).pack(side="left", padx=(0, 10))
 
         self.connect_btn = tk.Button(
             conn_frame, text="Kết nối", font=("Consolas", 10, "bold"),
@@ -126,9 +122,40 @@ class LedMonitorApp:
         )
         self.connect_btn.pack(side="left")
 
-        # Log box
+        # --- Speed control ---
+        speed_frame = tk.Frame(self.root, bg=COLOR_PANEL, pady=14, padx=30)
+        speed_frame.pack(padx=30, fill="x")
+
+        tk.Label(speed_frame, text="Tốc độ chạy:", font=("Consolas", 10),
+                 fg="#ccc", bg=COLOR_PANEL).pack(side="left")
+
+        self.speed_var = tk.IntVar(value=SPEED_DEFAULT)
+
+        tk.Label(speed_frame, text=f"{SPEED_MIN}ms", font=("Consolas", 9),
+                 fg="#666", bg=COLOR_PANEL).pack(side="left", padx=(10, 4))
+
+        self.speed_slider = tk.Scale(
+            speed_frame, from_=SPEED_MIN, to=SPEED_MAX,
+            orient="horizontal", variable=self.speed_var,
+            bg=COLOR_PANEL, fg="#ccc", troughcolor=COLOR_ACCENT,
+            highlightthickness=0, sliderlength=18, length=200,
+            showvalue=False, command=self._on_speed_change
+        )
+        self.speed_slider.pack(side="left")
+
+        tk.Label(speed_frame, text=f"{SPEED_MAX}ms", font=("Consolas", 9),
+                 fg="#666", bg=COLOR_PANEL).pack(side="left", padx=(4, 12))
+
+        self.speed_display = tk.Label(
+            speed_frame, text=f"{SPEED_DEFAULT} ms",
+            font=("Consolas", 11, "bold"), fg="#FFD700", bg=COLOR_PANEL,
+            width=8
+        )
+        self.speed_display.pack(side="left")
+
+        # --- Log box ---
         log_frame = tk.Frame(self.root, bg=COLOR_BG)
-        log_frame.pack(padx=30, pady=(0, 20), fill="both")
+        log_frame.pack(padx=30, pady=(8, 20), fill="both")
 
         tk.Label(log_frame, text="Log UART:", font=("Consolas", 9),
                  fg="#666", bg=COLOR_BG).pack(anchor="w")
@@ -143,6 +170,15 @@ class LedMonitorApp:
 
         scrollbar = tk.Scrollbar(log_frame, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=scrollbar.set)
+
+    def _on_speed_change(self, val):
+        ms = int(float(val))
+        self.speed_display.config(text=f"{ms} ms")
+        if self.running and self.serial_conn and self.serial_conn.is_open:
+            try:
+                self.serial_conn.write(f"S:{ms}\n".encode())
+            except Exception:
+                pass
 
     def _refresh_ports(self):
         ports = [p.device for p in serial.tools.list_ports.comports()]
@@ -169,7 +205,9 @@ class LedMonitorApp:
             self.status_var.set(f"Đã kết nối: {port} @ {BAUD_RATE}")
             self.status_label.config(fg="#2ecc71")
             self._log(f"Kết nối thành công: {port}")
-
+            # Gửi tốc độ hiện tại ngay khi kết nối
+            ms = self.speed_var.get()
+            self.serial_conn.write(f"S:{ms}\n".encode())
             thread = threading.Thread(target=self._read_serial, daemon=True)
             thread.start()
         except serial.SerialException as e:
@@ -203,8 +241,11 @@ class LedMonitorApp:
 
     def _update_led(self, idx, raw):
         self._set_led(idx)
-        self.active_led_var.set(f"Đang sáng: {LED_LABELS[idx].replace(chr(10), ' ')}")
-        self._log(f"UART → {raw}  ({LED_LABELS[idx].replace(chr(10), ' ')})")
+        color_on = LED_COLORS[idx][0]
+        label_text = LED_LABELS[idx].replace("\n", " ")
+        self.active_led_var.set(f"Đang sáng: {label_text}")
+        self.active_led_label.config(fg=color_on)
+        self._log(f"UART → {raw}  ({label_text})")
 
     def _set_led(self, active_idx):
         for i, canvas in enumerate(self.canvases):
